@@ -1,0 +1,6 @@
+step,rows
+raw sample,288415
+drop duplicates,288415
+drop cancelled / diverted / no arrival delay,283149
+drop invalid airport codes,259105
+drop invalid distance / scheduled time,259105
