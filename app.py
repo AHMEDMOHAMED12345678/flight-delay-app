@@ -52,7 +52,7 @@ with st.sidebar:
 
 st.title("✈️ Smart Aviation & Flight Delay Prediction")
 tabs = st.tabs(["Overview", "Data exploration", "Predict one flight", "Batch prediction (CSV)",
-                "Clusters", "Model comparison"])
+                "Clusters", "Model comparison", "Threshold analysis", "Explainability"])
 
 
 # ------------------------------------------------------------------ overview
@@ -263,6 +263,75 @@ def comparison():
                "Classification metrics are reported at the threshold chosen on validation data.")
 
 
-for tab, fn in zip(tabs, [overview, exploration, single_prediction, batch_prediction, clusters, comparison]):
+
+
+
+
+def threshold_analysis():
+    st.markdown("Change the decision threshold and see the effect on precision, recall and the confusion matrix, "
+                "computed on 20,000 labeled flights from the independent test set.")
+    ev = load_data("threshold_eval.csv.gz")
+    if clf_file not in ev.columns:
+        st.error("No evaluation data for the selected model.")
+        return
+    y = ev["y"].values
+    p = ev[clf_file].values
+    t = st.slider("Decision threshold", 0.05, 0.90, float(thr), 0.01, key="thr_eval")
+
+    def counts(th):
+        pred = p >= th
+        tp = int((pred & (y == 1)).sum())
+        fp = int((pred & (y == 0)).sum())
+        fn = int((~pred & (y == 1)).sum())
+        tn = int((~pred & (y == 0)).sum())
+        return tp, fp, fn, tn
+
+    tp, fp, fn, tn = counts(t)
+    prec = tp / (tp + fp) if tp + fp else 0.0
+    rec = tp / (tp + fn) if tp + fn else 0.0
+    spec = tn / (tn + fp) if tn + fp else 0.0
+    f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+    acc = (tp + tn) / len(y)
+
+    c = st.columns(5)
+    c[0].metric("Precision", f"{prec:.3f}")
+    c[1].metric("Recall", f"{rec:.3f}")
+    c[2].metric("F1", f"{f1:.3f}")
+    c[3].metric("Specificity", f"{spec:.3f}")
+    c[4].metric("Accuracy", f"{acc:.3f}")
+
+    cm = pd.DataFrame([[tn, fp], [fn, tp]], index=["Actual on time", "Actual delayed"],
+                      columns=["Predicted on time", "Predicted delayed"])
+    c1, c2 = st.columns(2)
+    c1.plotly_chart(px.imshow(cm, text_auto=True, color_continuous_scale="Oranges",
+                              title=f"Confusion matrix at threshold {t:.2f}"), use_container_width=True)
+    rows = []
+    for g in np.arange(0.05, 0.91, 0.025):
+        a, b, d, e = counts(g)
+        pr = a / (a + b) if a + b else np.nan
+        rc = a / (a + d) if a + d else 0.0
+        rows.append({"threshold": g, "precision": pr, "recall": rc,
+                     "f1": 2 * pr * rc / (pr + rc) if pr + rc else 0.0})
+    curve = pd.DataFrame(rows).melt("threshold", var_name="metric", value_name="score")
+    c2.plotly_chart(px.line(curve, x="threshold", y="score", color="metric",
+                            title="Precision, recall and F1 vs threshold"), use_container_width=True)
+    st.caption("A low threshold catches more delays (high recall) but raises more false alarms (low precision).")
+
+
+def explainability():
+    st.markdown("SHAP values of the tuned LightGBM classifier on 2,000 test flights (log-odds scale). "
+                "The most influential features are the day of the year and the scheduled departure time. "
+                "Because the data covers a single year, day-specific effects (storms, holidays) are partly "
+                "learned, which limits how well they transfer to other years.")
+    for f, c in [("shap_bar.png", "Global importance (mean absolute SHAP value)"),
+                 ("shap_beeswarm.png", "Direction and size of each feature's effect"),
+                 ("shap_waterfall.png", "Explanation of one high-risk flight")]:
+        path = os.path.join(core.DATA, f)
+        if os.path.exists(path):
+            st.image(path, caption=c, width=700)
+
+
+for tab, fn in zip(tabs, [overview, exploration, single_prediction, batch_prediction, clusters, comparison,
+                          threshold_analysis, explainability]):
     with tab:
         fn()
